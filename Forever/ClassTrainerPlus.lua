@@ -8,16 +8,46 @@ local ignoreStore = LibStub:GetLibrary("FusionIgnoreStore-1.0")
 local search = ""
 
 -- spell name -> every id in Classes\Camelot with that name, filled as spell data loads
+-- not the Spell mixin: its shared SpellEventListener taints action bar cooldowns
 local ranksByName = {}
+local pendingRanks = {}
+
+local function addRank(spellId)
+	local name = C_Spell.GetSpellName(spellId)
+	if (name) then
+		ranksByName[name] = ranksByName[name] or {}
+		tinsert(ranksByName[name], spellId)
+	end
+end
+
+local rankLoader = CreateFrame("Frame")
+rankLoader:SetScript("OnEvent", function(self, _, spellId, success)
+	if (not pendingRanks[spellId]) then
+		return
+	end
+	pendingRanks[spellId] = nil
+	if (success) then
+		addRank(spellId)
+	end
+	if (not next(pendingRanks)) then
+		self:UnregisterEvent("SPELL_DATA_LOAD_RESULT")
+	end
+end)
+
 local function loadRanks()
 	for _, spellId in ipairs(ctp.SpellIds or {}) do
 		if (C_Spell.DoesSpellExist(spellId)) then
-			local spell = Spell:CreateFromSpellID(spellId)
-			spell:ContinueOnSpellLoad(function()
-				local name = spell:GetSpellName()
-				ranksByName[name] = ranksByName[name] or {}
-				tinsert(ranksByName[name], spellId)
-			end)
+			if (C_Spell.IsSpellDataCached(spellId)) then
+				addRank(spellId)
+			else
+				pendingRanks[spellId] = true
+			end
+		end
+	end
+	if (next(pendingRanks)) then
+		rankLoader:RegisterEvent("SPELL_DATA_LOAD_RESULT")
+		for spellId in pairs(pendingRanks) do
+			C_Spell.RequestLoadSpellData(spellId)
 		end
 	end
 end
